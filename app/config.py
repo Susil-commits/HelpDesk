@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://user:password@db:5432/helpdesk"
     chroma_persist_dir: str = str(BASE_DIR / "chroma_data")
 
-    groq_model: str = "llama-3.3-70b-versatile"
-    groq_classifier_model: str = "llama-3.1-8b-instant"
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_classifier_model: str = "openai/gpt-oss-20b"
     groq_whisper_model: str = "whisper-large-v3-turbo"
     edge_tts_voice: str = "en-US-AriaNeural"
 

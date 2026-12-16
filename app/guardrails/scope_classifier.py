@@ -72,7 +72,7 @@ def classify_request(
     completion = client.chat.completions.create(
         model=settings.groq_classifier_model,
         temperature=0,
-        max_tokens=120,
+        max_tokens=512,
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": _CLASSIFIER_SYSTEM_PROMPT},

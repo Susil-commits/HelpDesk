@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+import sys
 
 from app.agent import run_helpdesk_agent
 from app.rag.ingest import ingest_documents
@@ -11,6 +12,10 @@ from app.voice.tts import synthesize_speech
 
 def main() -> None:
     """Run the helpdesk agent from the command line."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="HR/IT Helpdesk Agent CLI")
     parser.add_argument("--employee", default="E102", help="Session requester employee ID (default: E102)")
     parser.add_argument("--question", help="Run a single text question and exit")

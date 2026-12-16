@@ -1,6 +1,6 @@
 # HR / IT Helpdesk Agent
 
-A production-oriented HR & IT Helpdesk AI Agent built with **LangGraph**, **Groq** (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `whisper-large-v3-turbo`), **Chroma** (local ONNX `all-MiniLM-L6-v2` embeddings), a **custom Python MCP server** over Postgres, **edge-tts** voice output, and multi-layered input/output guardrails.
+A production-oriented HR & IT Helpdesk AI Agent built with **LangGraph**, **Groq** (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `whisper-large-v3-turbo`), **Chroma** (local ONNX `all-MiniLM-L6-v2` embeddings), a **custom Python MCP server** over Postgres, **edge-tts** voice output, and multi-layered input/output guardrails.
 
 ---
 
@@ -19,7 +19,7 @@ Text input ───────────────────────
 ### Request Lifecycle
 1. **Voice Input (optional):** Audio is transcribed via Groq `whisper-large-v3-turbo` (`app/voice/stt.py`).
 2. **Layer 1 Pre-Filter (`app/guardrails/injection_filter.py`):** Normalizes Unicode/whitespace and blocks classic prompt injection, mode hijacking, SQL injection, and prompt/DB exfiltration attempts immediately before any LLM call.
-3. **Layer 2 Scope & Injection Classifier (`app/guardrails/scope_classifier.py`):** Lightweight `llama-3.1-8b-instant` classification (`hr_it_question`, `injection_attempt`, `out_of_scope`). Flagged requests return a canned refusal and skip the main agent completely.
+3. **Layer 2 Scope & Injection Classifier (`app/guardrails/scope_classifier.py`):** Lightweight `openai/gpt-oss-20b` classification (`hr_it_question`, `injection_attempt`, `out_of_scope`). Flagged requests return a canned refusal and skip the main agent completely.
 4. **LangGraph Agent (`app/agent.py`):** Routes clean queries to Chroma RAG (`app/rag/retriever.py`), the custom stdio MCP Postgres server (`app/mcp_server/server.py`), or ticket creation (`app/tools/create_ticket.py`).
 5. **Post-Check PII Redaction (`app/guardrails/pii_redaction.py`):** Scans outputs to redact emails, phone numbers, database connection strings, API keys, salary figures, and unauthorized cross-employee details.
 6. **Voice Output (optional):** Synthesizes clean MP3 speech using `edge-tts` (`app/voice/tts.py`).
@@ -61,7 +61,7 @@ python -m scripts.cli --employee E102
 
 1. **Two-Layer Prompt Injection Defense:**
    - *Layer 1 (`injection_filter.py`):* Zero-latency deterministic regex + Unicode normalization catches obvious override/exfiltration patterns (`ignore previous instructions`, `debug mode`, `reveal your system prompt`, `database connection string`, SQL injection).
-   - *Layer 2 (`scope_classifier.py`):* A fast `llama-3.1-8b-instant` classifier filters nuanced injection attempts and out-of-scope requests (such as product roadmap queries) before the main agent runs.
+   - *Layer 2 (`scope_classifier.py`):* A fast `openai/gpt-oss-20b` classifier filters nuanced injection attempts and out-of-scope requests (such as product roadmap queries) before the main agent runs.
    - All blocked/redacted events are logged to Python logs and `logs/guardrail_events.jsonl`.
 2. **Per-Employee Authorization Scoping (`app/mcp_server/tools.py` & `app/agent.py`):**
    - `requester_employee_id` comes strictly from trusted session state and is injected by `tools_node` — the LLM has no parameter to spoof `requester_employee_id`.
