@@ -1,0 +1,32 @@
+# Core Agent & LLM
+langgraph>=0.2.60
+langchain-core>=0.3.28
+langchain-groq>=0.2.3
+groq>=0.15.0
+
+# Vector DB (uses built-in ONNX all-MiniLM-L6-v2 embeddings; tokenizers<1.0.0 required by chromadb ONNXMiniLM_L6_V2)
+chromadb>=0.6.3
+tokenizers>=0.20.0,<1.0.0
+
+# Custom MCP Server & Client
+mcp>=1.2.0
+
+# Database
+psycopg[binary]>=3.2.3
+
+# API & Web UI
+fastapi>=0.115.6
+uvicorn[standard]>=0.34.0
+python-multipart>=0.0.20
+
+# Voice (TTS)
+edge-tts>=7.0.0
+
+# Config & Utilities
+python-dotenv>=1.0.1
+pydantic>=2.10.4
+pydantic-settings>=2.7.1
+
+# Testing
+pytest>=8.3.4
+httpx>=0.28.1
