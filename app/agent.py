@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 import json
 import logging
+import time
 from typing import Annotated, Any, Callable, TypedDict
+import uuid
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
@@ -62,6 +64,8 @@ class HelpdeskResult:
     tools_used: list[str]
     sources_cited: list[str]
     redacted_items: list[str]
+    request_id: str = ""
+    latency_ms: int = 0
 
 
 # Tool schema stubs bound to the LLM; execution happens inside tools_node with trusted state.
@@ -263,6 +267,8 @@ def run_helpdesk_agent(
     compiled_graph: Any | None = None,
 ) -> HelpdeskResult:
     """Execute one turn of the HR/IT Helpdesk Agent and return structured metadata."""
+    started = time.perf_counter()
+    request_id = uuid.uuid4().hex[:12]
     graph = compiled_graph or build_helpdesk_graph()
     requester_norm = (requester_employee_id or "E102").strip().upper()
     initial_state: AgentState = {
@@ -278,6 +284,7 @@ def run_helpdesk_agent(
         "step_count": 0,
     }
     final_state = graph.invoke(initial_state)
+    latency_ms = int((time.perf_counter() - started) * 1000)
     return HelpdeskResult(
         response=final_state["final_response"],
         requester_employee_id=requester_norm,
@@ -286,4 +293,6 @@ def run_helpdesk_agent(
         tools_used=final_state.get("tools_used", []),
         sources_cited=final_state.get("sources_cited", []),
         redacted_items=final_state.get("redacted_items", []),
+        request_id=request_id,
+        latency_ms=latency_ms,
     )

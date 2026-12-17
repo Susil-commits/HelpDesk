@@ -6,6 +6,9 @@ from groq import Groq
 
 from app.config import get_settings
 
+MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Groq Whisper API 25 MB upload limit
+SUPPORTED_AUDIO_EXTENSIONS = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".wav", ".webm"}
+
 
 def transcribe_audio_bytes(
     audio_bytes: bytes,
@@ -15,6 +18,12 @@ def transcribe_audio_bytes(
     """Transcribe raw audio bytes via Groq Whisper API."""
     if not audio_bytes:
         raise ValueError("Audio payload is empty.")
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        raise ValueError("Audio payload exceeds the 25 MB Whisper limit.")
+
+    ext = Path(filename or "audio.wav").suffix.lower()
+    if ext and ext not in SUPPORTED_AUDIO_EXTENSIONS:
+        raise ValueError(f"Unsupported audio format '{ext}'. Supported: {sorted(SUPPORTED_AUDIO_EXTENSIONS)}")
 
     settings = get_settings()
     if client is None:

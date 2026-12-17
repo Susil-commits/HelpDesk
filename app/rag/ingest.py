@@ -110,12 +110,40 @@ def get_chroma_collection(persist_dir: str | None = None):
     )
 
 
+def _extract_pdf_chunks(path: Path, max_chars: int = 900) -> list[PolicyChunk]:
+    """Extract per-page chunks from a PDF policy document using pypdf."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        logger.warning("Skipping PDF %s: pypdf is not installed.", path.name)
+        return []
+
+    reader = PdfReader(str(path))
+    chunks: list[PolicyChunk] = []
+    for page_idx, page in enumerate(reader.pages, start=1):
+        raw = (page.extract_text() or "").strip()
+        if not raw:
+            continue
+        for start in range(0, len(raw), max_chars):
+            snippet = raw[start : start + max_chars].strip()
+            if snippet:
+                chunks.append(
+                    PolicyChunk(
+                        chunk_id=f"{path.name}::p{page_idx}::{start}",
+                        text=f"{path.name} — Page {page_idx}\n\n{snippet}",
+                        source=path.name,
+                        section=f"Page {page_idx}",
+                    )
+                )
+    return chunks
+
+
 def ingest_documents(
     data_dir: Path | None = None,
     persist_dir: str | None = None,
     force: bool = False,
 ) -> int:
-    """Load markdown policy files from data_dir and upsert chunks into Chroma."""
+    """Load markdown and PDF policy files from data_dir and upsert chunks into Chroma."""
     settings = get_settings()
     src_dir = data_dir or settings.data_dir
     collection = get_chroma_collection(persist_dir=persist_dir)
@@ -125,14 +153,17 @@ def ingest_documents(
         return collection.count()
 
     md_files = sorted(src_dir.glob("*.md"))
-    if not md_files:
-        logger.warning("No markdown policy files found in %s", src_dir)
+    pdf_files = sorted(src_dir.glob("*.pdf"))
+    if not md_files and not pdf_files:
+        logger.warning("No markdown or PDF policy files found in %s", src_dir)
         return 0
 
     all_chunks: list[PolicyChunk] = []
     for path in md_files:
         text = path.read_text(encoding="utf-8")
         all_chunks.extend(_split_markdown_by_section(text, path.name))
+    for path in pdf_files:
+        all_chunks.extend(_extract_pdf_chunks(path))
 
     if not all_chunks:
         return 0
@@ -142,7 +173,11 @@ def ingest_documents(
         documents=[c.text for c in all_chunks],
         metadatas=[{"source": c.source, "section": c.section} for c in all_chunks],
     )
-    logger.info("Ingested %d policy chunks from %d files.", len(all_chunks), len(md_files))
+    logger.info(
+        "Ingested %d policy chunks from %d files.",
+        len(all_chunks),
+        len(md_files) + len(pdf_files),
+    )
     return len(all_chunks)
 
 

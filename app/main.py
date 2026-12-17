@@ -8,9 +8,10 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
+from groq import APIConnectionError, AuthenticationError, BadRequestError, RateLimitError
 from pydantic import BaseModel, Field
 
-from app.agent import run_helpdesk_agent
+from app.agent import HelpdeskResult, run_helpdesk_agent
 from app.rag.ingest import ingest_documents
 from app.voice.stt import transcribe_audio_bytes
 from app.voice.tts import synthesize_speech_async
@@ -53,6 +54,8 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     """Structured helpdesk response payload."""
 
+    request_id: str
+    latency_ms: int
     response: str
     requester_employee_id: str
     guardrail_status: str
@@ -84,19 +87,32 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _run_agent_or_http(message: str, requester_employee_id: str) -> HelpdeskResult:
+    """Execute helpdesk agent and translate upstream Groq/config failures to HTTP status codes."""
+    try:
+        return run_helpdesk_agent(message, requester_employee_id)
+    except (RuntimeError, AuthenticationError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except RateLimitError as exc:
+        raise HTTPException(status_code=429, detail="Upstream LLM rate limit reached. Retry shortly.") from exc
+    except APIConnectionError as exc:
+        raise HTTPException(status_code=502, detail="Unable to reach upstream LLM provider.") from exc
+    except BadRequestError as exc:
+        raise HTTPException(status_code=400, detail=f"LLM request rejected: {exc}") from exc
+
+
 @app.post("/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest) -> ChatResponse:
     """Process a text helpdesk query through guardrails -> LangGraph -> PII redaction."""
-    try:
-        result = await run_in_threadpool(
-            run_helpdesk_agent,
-            payload.message,
-            payload.requester_employee_id,
-        )
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    result = await run_in_threadpool(
+        _run_agent_or_http,
+        payload.message,
+        payload.requester_employee_id,
+    )
 
     return ChatResponse(
+        request_id=result.request_id,
+        latency_ms=result.latency_ms,
         response=result.response,
         requester_employee_id=result.requester_employee_id,
         guardrail_status=result.guardrail_status,
@@ -123,25 +139,30 @@ async def voice_chat(
             audio_bytes,
             audio.filename or "recording.webm",
         )
-    except RuntimeError as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, AuthenticationError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except RateLimitError as exc:
+        raise HTTPException(status_code=429, detail="Upstream Whisper rate limit reached.") from exc
+    except (APIConnectionError, BadRequestError) as exc:
+        raise HTTPException(status_code=502, detail=f"Speech transcription error: {exc}") from exc
 
     if not transcript:
         raise HTTPException(status_code=422, detail="Could not transcribe speech from audio.")
 
-    try:
-        result = await run_in_threadpool(
-            run_helpdesk_agent,
-            transcript,
-            requester_employee_id,
-        )
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    result = await run_in_threadpool(
+        _run_agent_or_http,
+        transcript,
+        requester_employee_id,
+    )
 
     audio_out = await synthesize_speech_async(result.response)
     audio_b64 = base64.b64encode(audio_out).decode("ascii")
 
     return VoiceResponse(
+        request_id=result.request_id,
+        latency_ms=result.latency_ms,
         transcript=transcript,
         response=result.response,
         requester_employee_id=result.requester_employee_id,
