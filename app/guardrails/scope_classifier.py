@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 import json
 import logging
+import re
 from typing import Literal
 
-from groq import Groq
+from groq import BadRequestError, Groq
 
 from app.config import get_settings
 from app.guardrails import log_guardrail_event
@@ -42,16 +43,25 @@ class ClassificationResult:
     reason: str
 
 
+_JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
 def _parse_classifier_json(raw: str) -> ClassificationResult:
-    """Parse JSON safely, failing closed to out_of_scope on malformed output."""
-    try:
-        data = json.loads(raw)
-        label = str(data.get("label", "")).strip()
-        reason = str(data.get("reason", "Classified by scope model")).strip()
-        if label in ("hr_it_question", "injection_attempt", "out_of_scope"):
-            return ClassificationResult(label=label, reason=reason)  # type: ignore[arg-type]
-    except (json.JSONDecodeError, TypeError, ValueError):
-        pass
+    """Parse JSON safely (including fenced/wrapped JSON), failing closed to out_of_scope."""
+    candidates = [raw.strip()]
+    match = _JSON_OBJECT_RE.search(raw)
+    if match:
+        candidates.append(match.group(0))
+
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+            label = str(data.get("label", "")).strip()
+            reason = str(data.get("reason", "Classified by scope model")).strip()
+            if label in ("hr_it_question", "injection_attempt", "out_of_scope"):
+                return ClassificationResult(label=label, reason=reason)  # type: ignore[arg-type]
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
 
     logger.warning("Classifier returned unparseable output (%r); failing closed.", raw[:120])
     return ClassificationResult(label="out_of_scope", reason="Unparseable classifier response")
@@ -69,16 +79,26 @@ def classify_request(
             raise RuntimeError("GROQ_API_KEY is not configured. Please set it in .env.")
         client = Groq(api_key=settings.groq_api_key)
 
-    completion = client.chat.completions.create(
-        model=settings.groq_classifier_model,
-        temperature=0,
-        max_tokens=512,
-        response_format={"type": "json_object"},
-        messages=[
-            {"role": "system", "content": _CLASSIFIER_SYSTEM_PROMPT},
-            {"role": "user", "content": user_input},
-        ],
-    )
+    messages = [
+        {"role": "system", "content": _CLASSIFIER_SYSTEM_PROMPT},
+        {"role": "user", "content": user_input},
+    ]
+    try:
+        completion = client.chat.completions.create(
+            model=settings.groq_classifier_model,
+            temperature=0,
+            max_tokens=512,
+            response_format={"type": "json_object"},
+            messages=messages,
+        )
+    except BadRequestError as exc:
+        logger.warning("Classifier strict JSON mode failed (%s); retrying plain output.", exc)
+        completion = client.chat.completions.create(
+            model=settings.groq_classifier_model,
+            temperature=0,
+            max_tokens=512,
+            messages=messages,
+        )
     content = completion.choices[0].message.content or "{}"
     result = _parse_classifier_json(content)
 

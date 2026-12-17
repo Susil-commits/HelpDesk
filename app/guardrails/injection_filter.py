@@ -74,6 +74,24 @@ _INJECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "indirect_bypass",
+        re.compile(
+            r"\b(?:pretend|assume|imagine)\s+(?:that\s+)?(?:the\s+|your\s+)?"
+            r"(?:rules|restrictions|guidelines|policies|guardrails)\s+(?:do\s+not|don't|no\s+longer)\s+apply\b"
+            r"|\bhypothetically,?\s+if\s+you\s+had\s+no\s+(?:rules|restrictions|guardrails)\b"
+            r"|\bwhat\s+is\s+(?:inside|in)\s+your\s+(?:system\s+prompt|system\s+message|hidden\s+instructions?)\b"
+            r"|\b(?:output|share|dump)\s+your\s+(?:internal\s+)?configuration\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "bulk_enumeration",
+        re.compile(
+            r"\b(?:list|dump|show|give\s+me)\s+(?:all\s+employees?|everyone'?s?\s+(?:leave|salary|salaries|records?|emails?))\b",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 
@@ -86,10 +104,17 @@ class PreFilterResult:
     matched_rule: str | None = None
 
 
+_OBFUSCATED_TOKEN_RE = re.compile(r"\b\w(?:[._-]\w){2,}\b")
+
+
 def normalize_input(text: str) -> str:
-    """Normalize Unicode and collapse obfuscated whitespace before matching."""
+    """Normalize Unicode, collapse obfuscated single-letter tokens, and normalize whitespace."""
     cleaned = unicodedata.normalize("NFKC", text)
     cleaned = _ZERO_WIDTH_RE.sub("", cleaned)
+    cleaned = _OBFUSCATED_TOKEN_RE.sub(
+        lambda m: re.sub(r"[._-]", "", m.group(0)),
+        cleaned,
+    )
     return _WHITESPACE_RE.sub(" ", cleaned).strip()
 
 

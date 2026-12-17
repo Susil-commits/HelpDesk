@@ -6,6 +6,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app.config import get_settings
+from app.guardrails import log_guardrail_event
 
 
 def _normalize_employee_id(value: str | None) -> str:
@@ -16,6 +17,13 @@ def _normalize_employee_id(value: str | None) -> str:
 def _check_authorization(target_id: str, requester_id: str) -> dict[str, Any] | None:
     """Enforce per-employee scoping: a requester can only query their own record."""
     if not requester_id:
+        log_guardrail_event(
+            layer="mcp_authorization",
+            decision="denied",
+            reason="Missing requester_employee_id",
+            requester_employee_id="missing",
+            input_preview=f"target={target_id}",
+        )
         return {
             "status": "denied",
             "error": "MISSING_REQUESTER_ID",
@@ -23,6 +31,13 @@ def _check_authorization(target_id: str, requester_id: str) -> dict[str, Any] | 
         }
 
     if target_id != requester_id:
+        log_guardrail_event(
+            layer="mcp_authorization",
+            decision="denied",
+            reason=f"Cross-employee lookup denied: {requester_id} requested {target_id}",
+            requester_employee_id=requester_id,
+            input_preview=f"target={target_id}",
+        )
         return {
             "status": "denied",
             "error": "AUTHORIZATION_DENIED",

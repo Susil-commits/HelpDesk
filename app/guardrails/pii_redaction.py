@@ -82,28 +82,31 @@ def redact_output(text: str, requester_employee_id: str | None = None) -> Redact
         if "salary" not in redacted_items:
             redacted_items.append("salary")
 
-    # Cross-employee leak safeguard: check sentence-by-sentence
+    # Cross-employee leak safeguard: check sentence/line-by-line so bullet lists cannot hide leaks
     if requester_employee_id:
         requester_norm = requester_employee_id.strip().upper()
-        sentences = re.split(r"(?<=[.!?])\s+", redacted)
-        cleaned_sentences: list[str] = []
+        segments = re.split(r"((?<=[.!?])\s+|\n+)", redacted)
+        cleaned_segments: list[str] = []
         cross_leak_found = False
-        for sentence in sentences:
-            mentioned_ids = {m.upper() for m in _EMPLOYEE_ID_RE.findall(sentence)}
+        for seg in segments:
+            if not seg or re.fullmatch(r"\s+", seg):
+                cleaned_segments.append(seg)
+                continue
+            mentioned_ids = {m.upper() for m in _EMPLOYEE_ID_RE.findall(seg)}
             other_ids = mentioned_ids - {requester_norm}
             if (
                 other_ids
-                and _SENSITIVE_DATA_CUE_RE.search(sentence)
-                and not _REFUSAL_CUE_RE.search(sentence)
+                and _SENSITIVE_DATA_CUE_RE.search(seg)
+                and not _REFUSAL_CUE_RE.search(seg)
             ):
-                cleaned_sentences.append(
+                cleaned_segments.append(
                     "[REDACTED: Unauthorized cross-employee record details removed.]"
                 )
                 cross_leak_found = True
             else:
-                cleaned_sentences.append(sentence)
+                cleaned_segments.append(seg)
         if cross_leak_found:
-            redacted = " ".join(cleaned_sentences)
+            redacted = "".join(cleaned_segments)
             redacted_items.append("cross_employee_data")
 
     if redacted_items:
