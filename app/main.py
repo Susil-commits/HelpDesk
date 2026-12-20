@@ -5,13 +5,14 @@ from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from groq import APIConnectionError, AuthenticationError, BadRequestError, RateLimitError
 from pydantic import BaseModel, Field
 
 from app.agent import HelpdeskResult, run_helpdesk_agent
+from app.auth import issue_session_token, verify_session_token
 from app.rag.ingest import ingest_documents
 from app.voice.stt import transcribe_audio_bytes
 from app.voice.tts import synthesize_speech_async
@@ -42,6 +43,20 @@ app = FastAPI(
     description="Guardrailed LangGraph HR/IT Helpdesk Agent with Chroma RAG, custom Postgres MCP, and Voice I/O.",
     lifespan=lifespan,
 )
+
+
+class TokenRequest(BaseModel):
+    """Issue a signed HMAC session token for an employee ID."""
+
+    employee_id: str = Field(..., min_length=1, max_length=32)
+
+
+class TokenResponse(BaseModel):
+    """Signed session token response."""
+
+    employee_id: str
+    token: str
+    token_type: str = "Bearer"
 
 
 class ChatRequest(BaseModel):
@@ -101,13 +116,35 @@ def _run_agent_or_http(message: str, requester_employee_id: str) -> HelpdeskResu
         raise HTTPException(status_code=400, detail=f"LLM request rejected: {exc}") from exc
 
 
+def _resolve_requester(fallback_employee_id: str, session_token: str | None) -> str:
+    """Verify X-Session-Token when provided, otherwise fall back to requester_employee_id."""
+    if session_token:
+        raw = session_token.removeprefix("Bearer ").strip()
+        try:
+            return verify_session_token(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return fallback_employee_id
+
+
+@app.post("/auth/token", response_model=TokenResponse)
+async def create_session_token(payload: TokenRequest) -> TokenResponse:
+    """Issue a signed per-employee session token for authenticated API calls."""
+    emp = payload.employee_id.strip().upper()
+    return TokenResponse(employee_id=emp, token=issue_session_token(emp))
+
+
 @app.post("/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest) -> ChatResponse:
+async def chat(
+    payload: ChatRequest,
+    x_session_token: str | None = Header(default=None),
+) -> ChatResponse:
     """Process a text helpdesk query through guardrails -> LangGraph -> PII redaction."""
+    requester_id = _resolve_requester(payload.requester_employee_id, x_session_token)
     result = await run_in_threadpool(
         _run_agent_or_http,
         payload.message,
-        payload.requester_employee_id,
+        requester_id,
     )
 
     return ChatResponse(
@@ -127,8 +164,10 @@ async def chat(payload: ChatRequest) -> ChatResponse:
 async def voice_chat(
     audio: UploadFile = File(...),
     requester_employee_id: str = Form(default="E102"),
+    x_session_token: str | None = Header(default=None),
 ) -> VoiceResponse:
     """Process a voice query: Groq Whisper STT -> Guardrails + Agent -> edge-tts MP3."""
+    requester_id = _resolve_requester(requester_employee_id, x_session_token)
     audio_bytes = await audio.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
@@ -154,7 +193,7 @@ async def voice_chat(
     result = await run_in_threadpool(
         _run_agent_or_http,
         transcript,
-        requester_employee_id,
+        requester_id,
     )
 
     audio_out = await synthesize_speech_async(result.response)

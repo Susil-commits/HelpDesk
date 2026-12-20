@@ -92,7 +92,18 @@ def create_support_ticket(
     return ""
 
 
-_TOOLS = [search_policy_docs, lookup_employee_leave_balance, create_support_ticket]
+@tool
+def lookup_my_tickets() -> str:
+    """Look up support tickets submitted by the authenticated requester via the scoped Postgres MCP server."""
+    return ""
+
+
+_TOOLS = [
+    search_policy_docs,
+    lookup_employee_leave_balance,
+    create_support_ticket,
+    lookup_my_tickets,
+]
 
 
 def _default_llm() -> Any:
@@ -218,6 +229,12 @@ def build_helpdesk_graph(
                     priority=str(args.get("priority", "medium")),
                 )
                 output = json.dumps(ticket_result)
+            elif name == "lookup_my_tickets":
+                mcp_result = call_mcp(
+                    "get_my_tickets",
+                    {"requester_employee_id": state["requester_employee_id"]},
+                )
+                output = json.dumps(mcp_result)
             else:
                 output = json.dumps({"error": f"Unknown tool: {name}"})
 

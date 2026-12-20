@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     data_dir: Path = BASE_DIR / "data"
     logs_dir: Path = BASE_DIR / "logs"
     chroma_collection_name: str = "helpdesk_policies"
+    session_signing_secret: str = ""
 
 
 @lru_cache(maxsize=1)

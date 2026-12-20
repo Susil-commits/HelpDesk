@@ -148,3 +148,62 @@ def get_my_profile(
         }
 
     return {"status": "ok", **dict(row)}
+
+
+def get_my_tickets(
+    requester_employee_id: str,
+    limit: int = 10,
+    database_url: str | None = None,
+) -> dict[str, Any]:
+    """Return support tickets created by the authenticated requester (strictly scoped)."""
+    requester_norm = _normalize_employee_id(requester_employee_id)
+    if not requester_norm:
+        log_guardrail_event(
+            layer="mcp_authorization",
+            decision="denied",
+            reason="Missing requester_employee_id for get_my_tickets",
+            requester_employee_id="missing",
+            input_preview="tickets",
+        )
+        return {
+            "status": "denied",
+            "error": "MISSING_REQUESTER_ID",
+            "message": "Authentication required: requester_employee_id was not provided.",
+        }
+
+    safe_limit = max(1, min(int(limit), 25))
+    dsn = database_url or get_settings().database_url
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT ticket_id, category, priority, summary, status, created_at
+                    FROM tickets
+                    WHERE requester_employee_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (requester_norm, safe_limit),
+                )
+                rows = cur.fetchall()
+    except psycopg.Error as exc:
+        return {
+            "status": "error",
+            "error": "DATABASE_ERROR",
+            "message": f"Unable to query tickets database: {exc}",
+        }
+
+    tickets = []
+    for row in rows:
+        item = dict(row)
+        if item.get("created_at") is not None:
+            item["created_at"] = item["created_at"].isoformat()
+        tickets.append(item)
+
+    return {
+        "status": "ok",
+        "requester_employee_id": requester_norm,
+        "count": len(tickets),
+        "tickets": tickets,
+    }

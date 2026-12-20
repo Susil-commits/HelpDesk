@@ -12,6 +12,7 @@ except ImportError:  # pragma: no cover - mcp 1.x compatibility
 from app.mcp_server.tools import (
     get_employee_leave_balance as _query_leave_balance,
     get_my_profile as _query_my_profile,
+    get_my_tickets as _query_my_tickets,
 )
 
 # Stdio MCP reserves stdout for JSON-RPC frames; log exclusively to stderr.
@@ -34,6 +35,13 @@ def get_employee_leave_balance(employee_id: str, requester_employee_id: str) -> 
 def get_my_profile(requester_employee_id: str) -> str:
     """Retrieve the authenticated requester's non-sensitive HR profile (excludes salary and PII)."""
     result = _query_my_profile(requester_employee_id=requester_employee_id)
+    return json.dumps(result)
+
+
+@mcp.tool()
+def get_my_tickets(requester_employee_id: str, limit: int = 10) -> str:
+    """Retrieve open and historical support tickets submitted by requester_employee_id."""
+    result = _query_my_tickets(requester_employee_id=requester_employee_id, limit=limit)
     return json.dumps(result)
 
 
