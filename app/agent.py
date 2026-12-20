@@ -10,6 +10,7 @@ import uuid
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_groq import ChatGroq
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
@@ -119,6 +120,21 @@ def _default_llm() -> Any:
     return llm.bind_tools(_TOOLS)
 
 
+_DEFAULT_CHECKPOINTER = MemorySaver()
+_DEFAULT_GRAPH: Any | None = None
+
+
+def _trim_history(messages: list[BaseMessage], max_messages: int = 12) -> list[BaseMessage]:
+    """Keep recent conversation messages starting at a HumanMessage boundary."""
+    if len(messages) <= max_messages:
+        return messages
+    sliced = messages[-max_messages:]
+    for idx, msg in enumerate(sliced):
+        if isinstance(msg, HumanMessage):
+            return sliced[idx:]
+    return sliced
+
+
 def build_helpdesk_graph(
     *,
     llm: Any | None = None,
@@ -126,6 +142,7 @@ def build_helpdesk_graph(
     retriever_fn: Callable[[str], tuple[str, list[str]]] | None = None,
     mcp_caller: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     ticket_creator_fn: Callable[..., dict[str, Any]] | None = None,
+    checkpointer: Any | None = None,
 ):
     """Compile and return the LangGraph workflow with injectable dependencies for testing."""
     classify = classifier_fn or classify_request
@@ -178,7 +195,8 @@ def build_helpdesk_graph(
                 requester_employee_id=state["requester_employee_id"]
             )
         )
-        response = bound_llm.invoke([system_msg, *state["messages"]])
+        history = _trim_history(list(state["messages"]))
+        response = bound_llm.invoke([system_msg, *history])
         return {
             "messages": [response],
             "step_count": state.get("step_count", 0) + 1,
@@ -275,19 +293,34 @@ def build_helpdesk_graph(
     graph.add_edge("tools", "agent")
     graph.add_edge("postcheck", END)
 
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
+
+
+def _get_default_graph():
+    """Return a cached compiled graph backed by the shared MemorySaver checkpointer."""
+    global _DEFAULT_GRAPH
+    if _DEFAULT_GRAPH is None:
+        _DEFAULT_GRAPH = build_helpdesk_graph(checkpointer=_DEFAULT_CHECKPOINTER)
+    return _DEFAULT_GRAPH
 
 
 def run_helpdesk_agent(
     user_input: str,
     requester_employee_id: str = "E102",
     compiled_graph: Any | None = None,
+    session_id: str | None = None,
 ) -> HelpdeskResult:
     """Execute one turn of the HR/IT Helpdesk Agent and return structured metadata."""
     started = time.perf_counter()
     request_id = uuid.uuid4().hex[:12]
-    graph = compiled_graph or build_helpdesk_graph()
     requester_norm = (requester_employee_id or "E102").strip().upper()
+    if compiled_graph is not None:
+        graph = compiled_graph
+    elif session_id:
+        graph = _get_default_graph()
+    else:
+        graph = build_helpdesk_graph()
+
     initial_state: AgentState = {
         "messages": [HumanMessage(content=user_input)],
         "user_input": user_input,
@@ -300,7 +333,12 @@ def run_helpdesk_agent(
         "final_response": "",
         "step_count": 0,
     }
-    final_state = graph.invoke(initial_state)
+    invoke_config = (
+        {"configurable": {"thread_id": f"{requester_norm}:{session_id.strip()}"}}
+        if session_id
+        else None
+    )
+    final_state = graph.invoke(initial_state, config=invoke_config)
     latency_ms = int((time.perf_counter() - started) * 1000)
     return HelpdeskResult(
         response=final_state["final_response"],

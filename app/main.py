@@ -1,7 +1,9 @@
 """FastAPI entrypoint for the HR/IT Helpdesk Agent (text + voice + minimal UI)."""
 
 import base64
+from collections import Counter
 from contextlib import asynccontextmanager
+import json
 import logging
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import HelpdeskResult, run_helpdesk_agent
 from app.auth import issue_session_token, verify_session_token
+from app.config import get_settings
 from app.rag.ingest import ingest_documents
 from app.voice.stt import transcribe_audio_bytes
 from app.voice.tts import synthesize_speech_async
@@ -64,6 +67,7 @@ class ChatRequest(BaseModel):
 
     message: str = Field(..., min_length=1, max_length=4000)
     requester_employee_id: str = Field(default="E102", min_length=1, max_length=32)
+    session_id: str | None = Field(default=None, max_length=64)
 
 
 class ChatResponse(BaseModel):
@@ -102,10 +106,53 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-def _run_agent_or_http(message: str, requester_employee_id: str) -> HelpdeskResult:
+@app.get("/guardrails/stats")
+async def guardrail_stats() -> dict[str, object]:
+    """Return aggregated guardrail & authorization audit counts without raw prompt text."""
+    audit_path = get_settings().logs_dir / "guardrail_events.jsonl"
+    if not audit_path.exists():
+        return {"total_events": 0, "by_layer": {}, "by_decision": {}, "recent_events": []}
+
+    by_layer: Counter[str] = Counter()
+    by_decision: Counter[str] = Counter()
+    recent: list[dict[str, str]] = []
+    for line in audit_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        layer = str(ev.get("layer", "unknown"))
+        decision = str(ev.get("decision", "unknown"))
+        by_layer[layer] += 1
+        by_decision[decision] += 1
+        recent.append(
+            {
+                "timestamp": str(ev.get("timestamp", "")),
+                "layer": layer,
+                "decision": decision,
+                "reason": str(ev.get("reason", "")),
+                "requester_employee_id": str(ev.get("requester_employee_id", "unknown")),
+            }
+        )
+
+    return {
+        "total_events": sum(by_layer.values()),
+        "by_layer": dict(by_layer),
+        "by_decision": dict(by_decision),
+        "recent_events": recent[-10:],
+    }
+
+
+def _run_agent_or_http(
+    message: str,
+    requester_employee_id: str,
+    session_id: str | None = None,
+) -> HelpdeskResult:
     """Execute helpdesk agent and translate upstream Groq/config failures to HTTP status codes."""
     try:
-        return run_helpdesk_agent(message, requester_employee_id)
+        return run_helpdesk_agent(message, requester_employee_id, session_id=session_id)
     except (RuntimeError, AuthenticationError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RateLimitError as exc:
@@ -145,6 +192,7 @@ async def chat(
         _run_agent_or_http,
         payload.message,
         requester_id,
+        payload.session_id,
     )
 
     return ChatResponse(
@@ -164,6 +212,7 @@ async def chat(
 async def voice_chat(
     audio: UploadFile = File(...),
     requester_employee_id: str = Form(default="E102"),
+    session_id: str | None = Form(default=None),
     x_session_token: str | None = Header(default=None),
 ) -> VoiceResponse:
     """Process a voice query: Groq Whisper STT -> Guardrails + Agent -> edge-tts MP3."""
@@ -194,6 +243,7 @@ async def voice_chat(
         _run_agent_or_http,
         transcript,
         requester_id,
+        session_id,
     )
 
     audio_out = await synthesize_speech_async(result.response)
