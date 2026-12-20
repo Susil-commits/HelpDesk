@@ -100,6 +100,15 @@ See [docs_eval/results.md](docs_eval/results.md) for the live benchmark output l
 
 ---
 
+## Upgrades & Production Enhancements
+
+- **Signed Employee Session Tokens (`app/auth.py`):** Issue per-employee HMAC-SHA256 bearer tokens via `POST /auth/token` and pass `X-Session-Token` on `/chat` and `/voice` (optional `SESSION_SIGNING_SECRET` in `.env`).
+- **Scoped Ticket Lookup (`get_my_tickets`):** Custom MCP server and LangGraph tool (`lookup_my_tickets`) let employees query their own open/past tickets without exposing other users' tickets.
+- **Multi-Turn Memory (`session_id`):** LangGraph `MemorySaver` preserves conversation context per `(requester_employee_id, session_id)` thread while resetting guardrail/tool state every turn.
+- **Guardrail Telemetry & Labeled Eval:** `GET /guardrails/stats` exposes aggregated audit counts without raw prompt text, and `python -m tests.eval_guardrails` measures precision, recall, F1, and false-positive rate across 28 labeled benign, injection, and out-of-scope prompts.
+
+---
+
 ## Voice Demo Instructions
 
 1. Open `http://localhost:8000/`.

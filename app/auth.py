@@ -34,7 +34,7 @@ def issue_session_token(employee_id: str, ttl_seconds: int = 3600) -> str:
         raise ValueError("employee_id is required to issue a session token.")
 
     now = int(time.time())
-    payload = {"sub": emp, "iat": now, "exp": now + max(1, ttl_seconds)}
+    payload = {"sub": emp, "iat": now, "exp": now + ttl_seconds}
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = hmac.new(_get_signing_key(), payload_b64.encode("ascii"), hashlib.sha256).digest()
     return f"{payload_b64}.{_b64url_encode(sig)}"
@@ -54,7 +54,7 @@ def verify_session_token(token: str) -> str:
 
     if not hmac.compare_digest(actual_sig, expected_sig):
         raise ValueError("Invalid session token signature.")
-    if int(payload.get("exp", 0)) < int(time.time()):
+    if int(payload.get("exp", 0)) <= int(time.time()):
         raise ValueError("Session token has expired.")
 
     sub = str(payload.get("sub", "")).strip().upper()
