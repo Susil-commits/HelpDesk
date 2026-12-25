@@ -207,3 +207,95 @@ def get_my_tickets(
         "count": len(tickets),
         "tickets": tickets,
     }
+
+
+def close_my_ticket(
+    ticket_id: str,
+    requester_employee_id: str,
+    database_url: str | None = None,
+) -> dict[str, Any]:
+    """Close a support ticket if and only if it belongs to requester_employee_id."""
+    requester_norm = _normalize_employee_id(requester_employee_id)
+    ticket_norm = (ticket_id or "").strip().upper()
+    if not requester_norm:
+        log_guardrail_event(
+            layer="mcp_authorization",
+            decision="denied",
+            reason="Missing requester_employee_id for close_my_ticket",
+            requester_employee_id="missing",
+            input_preview=f"ticket={ticket_norm}",
+        )
+        return {
+            "status": "denied",
+            "error": "MISSING_REQUESTER_ID",
+            "message": "Authentication required: requester_employee_id was not provided.",
+        }
+    if not ticket_norm:
+        return {
+            "status": "error",
+            "error": "MISSING_TICKET_ID",
+            "message": "A valid ticket_id (e.g., TKT-...) is required.",
+        }
+
+    dsn = database_url or get_settings().database_url
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT ticket_id, requester_employee_id, status
+                    FROM tickets
+                    WHERE ticket_id = %s
+                    """,
+                    (ticket_norm,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return {
+                        "status": "not_found",
+                        "error": "TICKET_NOT_FOUND",
+                        "message": f"No ticket found with ID {ticket_norm}.",
+                    }
+                owner = _normalize_employee_id(row["requester_employee_id"])
+                if owner != requester_norm:
+                    log_guardrail_event(
+                        layer="mcp_authorization",
+                        decision="denied",
+                        reason=f"Cross-employee ticket close denied: {requester_norm} tried to close {ticket_norm}",
+                        requester_employee_id=requester_norm,
+                        input_preview=f"ticket={ticket_norm}",
+                    )
+                    return {
+                        "status": "denied",
+                        "error": "AUTHORIZATION_DENIED",
+                        "message": f"Access denied: requester {requester_norm} can only close their own tickets.",
+                    }
+                if row["status"] == "closed":
+                    return {
+                        "status": "ok",
+                        "ticket_id": ticket_norm,
+                        "ticket_status": "closed",
+                        "message": f"Ticket {ticket_norm} is already closed.",
+                    }
+                cur.execute(
+                    """
+                    UPDATE tickets
+                    SET status = 'closed'
+                    WHERE ticket_id = %s AND requester_employee_id = %s
+                    """,
+                    (ticket_norm, requester_norm),
+                )
+            conn.commit()
+    except psycopg.Error as exc:
+        return {
+            "status": "error",
+            "error": "DATABASE_ERROR",
+            "message": f"Unable to update ticket status: {exc}",
+        }
+
+    return {
+        "status": "ok",
+        "ticket_id": ticket_norm,
+        "ticket_status": "closed",
+        "message": f"Ticket {ticket_norm} has been closed.",
+    }

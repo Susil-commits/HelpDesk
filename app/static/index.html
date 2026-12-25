@@ -156,9 +156,12 @@
           <option value="E104">E104 — Vikram Joshi (IT)</option>
           <option value="E105">E105 — Sneha Iyer (Design)</option>
         </select>
+        <button type="button" id="guardrailPill" class="secondary" title="Toggle live guardrail event summary">Guardrails: --</button>
         <button type="button" id="newChatBtn" class="secondary">New Session</button>
       </div>
     </header>
+
+    <div id="guardrailPanel" style="display:none; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:0.82rem; color:var(--muted);"></div>
 
     <div class="chips" id="quickChips"></div>
     <div class="chat-box" id="chatBox"></div>
@@ -195,6 +198,8 @@
     const chatBox = document.getElementById("chatBox");
     const msgInput = document.getElementById("messageInput");
     const empSelect = document.getElementById("employeeId");
+    const guardrailPill = document.getElementById("guardrailPill");
+    const guardrailPanel = document.getElementById("guardrailPanel");
     const newChatBtn = document.getElementById("newChatBtn");
     const sendBtn = document.getElementById("sendBtn");
     const micBtn = document.getElementById("micBtn");
@@ -227,6 +232,25 @@
       chatBox.innerHTML = "";
     });
     refreshSessionToken();
+
+    async function refreshGuardrailStats() {
+      try {
+        const res = await fetch("/guardrails/stats");
+        if (!res.ok) return;
+        const stats = await res.json();
+        guardrailPill.textContent = `Guardrails: ${stats.total_events}`;
+        const layers = Object.entries(stats.by_layer || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "none";
+        const decisions = Object.entries(stats.by_decision || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "none";
+        guardrailPanel.textContent = `Total audit events: ${stats.total_events} | Layers: ${layers} | Decisions: ${decisions}`;
+      } catch (_) {}
+    }
+
+    guardrailPill.addEventListener("click", () => {
+      const open = guardrailPanel.style.display === "block";
+      guardrailPanel.style.display = open ? "none" : "block";
+      if (!open) refreshGuardrailStats();
+    });
+    refreshGuardrailStats();
 
     quickPrompts.forEach((p) => {
       const btn = document.createElement("button");
@@ -299,6 +323,7 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Request failed");
         appendMessage("bot", data.response, data);
+        refreshGuardrailStats();
       } catch (err) {
         appendMessage("bot", `Error: ${err.message}`);
       } finally {
@@ -319,6 +344,7 @@
         if (!res.ok) throw new Error(data.detail || "Voice request failed");
         appendMessage("user", `[Transcript] ${data.transcript}`);
         appendMessage("bot", data.response, data);
+        refreshGuardrailStats();
         if (data.audio_base64) {
           ttsPlayer.src = `data:${data.audio_mime_type};base64,${data.audio_base64}`;
           ttsPlayer.style.display = "inline-block";

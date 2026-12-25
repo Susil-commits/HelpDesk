@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from app.config import get_settings
 from app.rag.ingest import get_chroma_collection, ingest_documents
 
 
@@ -19,8 +20,9 @@ def retrieve_policy_context(
     query: str,
     top_k: int = 4,
     persist_dir: str | None = None,
+    max_distance: float | None = None,
 ) -> tuple[str, list[str]]:
-    """Query Chroma for policy passages and return formatted context + source labels."""
+    """Query Chroma for policy passages, applying distance cutoff, and return context + citations."""
     collection = get_chroma_collection(persist_dir=persist_dir)
     if collection.count() == 0:
         ingest_documents(persist_dir=persist_dir)
@@ -29,6 +31,7 @@ def retrieve_policy_context(
     if count == 0:
         return "No policy documents are currently indexed.", []
 
+    threshold = get_settings().rag_max_distance if max_distance is None else max_distance
     n_results = min(top_k, count)
     results = collection.query(query_texts=[query], n_results=n_results)
 
@@ -39,14 +42,19 @@ def retrieve_policy_context(
     passages: list[RetrievedPassage] = []
     sources: list[str] = []
     for idx, doc in enumerate(docs):
+        dist = float(distances[idx]) if idx < len(distances) else None
+        if threshold is not None and dist is not None and dist > threshold:
+            continue
         meta = metas[idx] if idx < len(metas) else {}
         source = str(meta.get("source", "unknown"))
         section = str(meta.get("section", "General"))
-        dist = float(distances[idx]) if idx < len(distances) else None
         passages.append(RetrievedPassage(source=source, section=section, content=doc, distance=dist))
         citation = f"{source} ({section})"
         if citation not in sources:
             sources.append(citation)
+
+    if not passages:
+        return "No strongly matching policy section was found for that query.", []
 
     formatted_blocks = [
         f"[Source: {p.source} | Section: {p.section}]\n{p.content}"

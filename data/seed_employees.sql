@@ -6,22 +6,30 @@ CREATE TABLE IF NOT EXISTS employees (
     phone VARCHAR(32) NOT NULL,
     department VARCHAR(80) NOT NULL,
     role VARCHAR(80) NOT NULL,
-    leave_balance INTEGER NOT NULL,
-    annual_leave_entitlement INTEGER NOT NULL DEFAULT 24,
+    leave_balance INTEGER NOT NULL CHECK (leave_balance >= 0),
+    annual_leave_entitlement INTEGER NOT NULL DEFAULT 24 CHECK (annual_leave_entitlement >= 0),
     manager_id VARCHAR(16) REFERENCES employees(employee_id),
-    salary_inr INTEGER NOT NULL
+    salary_inr INTEGER NOT NULL CHECK (salary_inr >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS tickets (
     ticket_id VARCHAR(32) PRIMARY KEY,
     requester_employee_id VARCHAR(16) NOT NULL,
     category VARCHAR(40) NOT NULL,
-    priority VARCHAR(20) NOT NULL DEFAULT 'medium',
+    priority VARCHAR(20) NOT NULL DEFAULT 'medium'
+        CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
     summary TEXT NOT NULL,
     description TEXT NOT NULL,
-    status VARCHAR(20) NOT NULL DEFAULT 'open',
+    status VARCHAR(20) NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_employees_manager
+    ON employees (manager_id);
+
+CREATE INDEX IF NOT EXISTS idx_tickets_requester_created
+    ON tickets (requester_employee_id, created_at DESC);
 
 INSERT INTO employees (
     employee_id, name, email, phone, department, role,

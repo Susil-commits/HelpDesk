@@ -10,6 +10,7 @@ except ImportError:  # pragma: no cover - mcp 1.x compatibility
     from mcp.server.fastmcp import FastMCP as MCPServer
 
 from app.mcp_server.tools import (
+    close_my_ticket as _close_my_ticket,
     get_employee_leave_balance as _query_leave_balance,
     get_my_profile as _query_my_profile,
     get_my_tickets as _query_my_tickets,
@@ -42,6 +43,16 @@ def get_my_profile(requester_employee_id: str) -> str:
 def get_my_tickets(requester_employee_id: str, limit: int = 10) -> str:
     """Retrieve open and historical support tickets submitted by requester_employee_id."""
     result = _query_my_tickets(requester_employee_id=requester_employee_id, limit=limit)
+    return json.dumps(result)
+
+
+@mcp.tool()
+def close_my_ticket(ticket_id: str, requester_employee_id: str) -> str:
+    """Close a support ticket owned by requester_employee_id (denies cross-employee access)."""
+    result = _close_my_ticket(
+        ticket_id=ticket_id,
+        requester_employee_id=requester_employee_id,
+    )
     return json.dumps(result)
 
 
