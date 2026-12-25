@@ -102,10 +102,13 @@ See [docs_eval/results.md](docs_eval/results.md) for the live benchmark output l
 
 ## Upgrades & Production Enhancements
 
-- **Signed Employee Session Tokens (`app/auth.py`):** Issue per-employee HMAC-SHA256 bearer tokens via `POST /auth/token` and pass `X-Session-Token` on `/chat` and `/voice` (optional `SESSION_SIGNING_SECRET` in `.env`).
-- **Scoped Ticket Lookup (`get_my_tickets`):** Custom MCP server and LangGraph tool (`lookup_my_tickets`) let employees query their own open/past tickets without exposing other users' tickets.
+- **Signed Employee Session Tokens (`app/auth.py`):** Issue per-employee HMAC-SHA256 bearer tokens via `POST /auth/token` and pass `X-Session-Token` on `/chat` and `/voice` (optional `SESSION_SIGNING_SECRET` and strict `REQUIRE_SESSION_TOKEN=true` mode in `.env`).
+- **Rate Limiting & Security Headers (`app/rate_limit.py`, `app/main.py`):** Thread-safe sliding-window rate limiter on `/chat`, `/voice`, and `/auth/token` (returning `429` + `Retry-After`), plus `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `X-Request-ID` headers.
+- **Readiness Probe & DB Constraints (`GET /ready`, `data/seed_employees.sql`):** Liveness (`/health`) plus readiness (`/ready`) checking Chroma index, Postgres connectivity, and `GROQ_API_KEY` config, alongside SQL `CHECK` constraints and indexes on `tickets` and `employees`.
+- **Full Scoped Ticket Lifecycle (`get_my_tickets`, `close_my_ticket`):** Custom MCP server and LangGraph tools (`lookup_my_tickets`, `close_support_ticket`) allow employees to view and close only their own tickets while auditing cross-employee denials.
+- **RAG Relevance Threshold (`app/rag/retriever.py`):** Filters out low-similarity chunks above `RAG_MAX_DISTANCE` to reduce hallucinations on unmatched queries.
 - **Multi-Turn Memory (`session_id`):** LangGraph `MemorySaver` preserves conversation context per `(requester_employee_id, session_id)` thread while resetting guardrail/tool state every turn.
-- **Guardrail Telemetry & Labeled Eval:** `GET /guardrails/stats` exposes aggregated audit counts without raw prompt text, and `python -m tests.eval_guardrails` measures precision, recall, F1, and false-positive rate across 28 labeled benign, injection, and out-of-scope prompts.
+- **Guardrail Telemetry, Labeled Eval & CI:** `GET /guardrails/stats` (surfaced in the Web UI Guardrails pill) exposes aggregated audit counts without raw prompt text; `python -m tests.eval_guardrails --live` achieved **28/28 (100.00%)** (see [docs_eval/guardrails_eval.md](docs_eval/guardrails_eval.md)); GitHub Actions CI (`.github/workflows/ci.yml`) runs syntax checks and the offline `pytest` suite on every push/PR.
 
 ---
 
