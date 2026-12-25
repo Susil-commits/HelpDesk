@@ -29,7 +29,11 @@ class Settings(BaseSettings):
     data_dir: Path = BASE_DIR / "data"
     logs_dir: Path = BASE_DIR / "logs"
     chroma_collection_name: str = "helpdesk_policies"
+    rag_max_distance: float = 1.6
     session_signing_secret: str = ""
+    require_session_token: bool = False
+    rate_limit_requests: int = 30
+    rate_limit_window_seconds: int = 60
 
 
 @lru_cache(maxsize=1)
